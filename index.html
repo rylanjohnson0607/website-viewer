@@ -43,14 +43,37 @@ function render(){
   if(/^https:\/\//.test(d.photo)){const img=new Image();img.alt=c.name;img.onload=()=>{box.replaceChildren(img);box.append(d.sample?'Preview · Not the actual car':'Auction photo')};img.src=d.photo}
  }
 }
+let nextApi=0,lastCheck=0;
+async function readFeed(url,headers={}){
+ const controller=new AbortController(),limit=setTimeout(()=>controller.abort(),9000);
+ try{
+  const resp=await fetch(url+'&t='+Date.now(),{cache:'no-store',headers,signal:controller.signal});
+  if(!resp.ok)throw Error();
+  const fresh=await resp.json();
+  if(!fresh||Object.values(fresh).some(r=>!r.data||!Number.isFinite(Date.parse(r.received))))throw Error();
+  return fresh
+ }finally{clearTimeout(limit)}
+}
+const newest=data=>Math.max(0,...Object.values(data).map(r=>Date.parse(r.received)));
 async function sync(){
  if(busy)return;busy=true;$('refresh').disabled=true;
+ lastCheck=Date.now();
  try{
- const resp=await fetch('https://api.github.com/repos/rylanjohnson0607/website-viewer/contents/status.json?ref=live',{cache:'no-store',headers:{Accept:'application/vnd.github.raw+json'},signal:AbortSignal.timeout(14000)});
- if(!resp.ok)throw Error();const fresh=await resp.json();if(!fresh||Object.values(fresh).some(r=>!r.data||!r.received))throw Error();
+ let fresh=await readFeed('https://raw.githubusercontent.com/rylanjohnson0607/website-viewer/live/status.json?viewer=1').catch(()=>null);
+ if((!fresh||Date.now()-newest(fresh)>70000)&&Date.now()>=nextApi){
+  nextApi=Date.now()+90000;
+  const backup=await readFeed('https://api.github.com/repos/rylanjohnson0607/website-viewer/contents/status.json?ref=live',{Accept:'application/vnd.github.raw+json'}).catch(()=>null);
+  if(backup&&(!fresh||newest(backup)>newest(fresh)))fresh=backup;
+ }
+ if(!fresh)throw Error();
+ if(newest(fresh)<newest(rows))fresh=rows;
  rows=fresh;failed=false;$('warning').textContent='';try{localStorage.setItem('ar-cache',JSON.stringify(rows))}catch{}
  }catch{failed=true;$('warning').textContent='Unable to refresh. Live status is unconfirmed. Retrying automatically.'}
  checked=true;busy=false;$('refresh').disabled=false;render()
 }
-$('refresh').onclick=sync;$('devices').onchange=e=>{choice=e.target.value;last='';render()};render();sync();setInterval(sync,75000);setInterval(render,5000);
+$('refresh').onclick=sync;$('devices').onchange=e=>{choice=e.target.value;last='';render()};
+function resume(){if(!document.hidden&&Date.now()-lastCheck>1500)sync()}
+document.addEventListener('visibilitychange',resume);
+for(const event of ['focus','online','pageshow'])window.addEventListener(event,resume);
+render();sync();setInterval(()=>{if(!document.hidden)sync()},10000);setInterval(render,1000);
 </script></body></html>
